@@ -60,7 +60,7 @@ class WikidataAPI(MediaWikiAPI):
         }
 
         rawResponse = self.httpSession.get(
-            'https://query.wikidata.org/sparql',
+            'https://query-next.wikidata.org/sparql',
             params=requestParams,
             timeout=60,
         )
