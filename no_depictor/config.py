@@ -22,6 +22,7 @@ def getConfig(console: Console):
 
     args = parser.parse_args()
     combinedArgs = { key: getattr(args, key, None) for key in vars(args) }
+    configuredDryRun = False
     if combinedArgs.get('dry_run') == False:
         combinedArgs['dry_run'] = None  # False is the default, for not set
 
@@ -29,6 +30,7 @@ def getConfig(console: Console):
         try:
             with open(args.config or DEFAULT_CONFIG_FILE, 'r') as configFile:
                 configData = json.load(configFile)
+                configuredDryRun = configData.get('dry_run') or False
                 for key, value in configData.items():
                     if combinedArgs.get(key) is None:
                         combinedArgs[key] = value
@@ -49,7 +51,8 @@ def getConfig(console: Console):
         # Save the configuration back to the file
         try:
             with open(args.config or DEFAULT_CONFIG_FILE, 'w') as configFile:
-                json.dump(combinedArgs, configFile, indent=4)
+                # --dry-run applies to a single run only, so keep the value that was in the file
+                json.dump({ **combinedArgs, 'dry_run': configuredDryRun }, configFile, indent=4)
         except IOError as e:
             console.print(f'[bold red]Error writing to configuration file `{args.config}`: {e}')
             sys.exit(1)
