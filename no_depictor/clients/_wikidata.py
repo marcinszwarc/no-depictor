@@ -37,6 +37,8 @@ class WikidataAPI(MediaWikiAPI):
                 str(rawResponse.status_code) + '). Beginning of the response: ' + rawResponse.text[:200]
             ) from e
 
+        self.raiseForApiError(response)
+
         itemData = response.get('entities', {}).get(qId, {})
         claims = itemData.get('claims', {})
 

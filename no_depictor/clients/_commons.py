@@ -43,6 +43,8 @@ class CommonsAPI(MediaWikiAPI):
                     str(rawResponse.status_code) + '). Beginning of the response: ' + rawResponse.text[:200]
                 ) from e
 
+            self.raiseForApiError(response)
+
             searchResults = response.get('query', {}).get('search', [])
             for result in searchResults:
                 if 'pageid' not in result:
