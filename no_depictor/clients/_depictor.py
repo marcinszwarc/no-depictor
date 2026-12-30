@@ -1,6 +1,10 @@
-from requests import Session
+from requests import Response, Session
 from ..data import CategoryDescriptor, FileDescriptor
 import urllib.parse
+
+
+class DepictorAuthError(Exception):
+    '''Depictor rejected the session, so no further request can succeed.'''
 
 
 class Depictor:
@@ -9,6 +13,33 @@ class Depictor:
         self.userName = userName
         self.phpSessionId = phpSessionId
         self.httpSession = session
+
+
+    @staticmethod
+    def _parseResponse(rawResponse: Response) -> dict:
+        try:
+            response = rawResponse.json()
+        except Exception as e:
+            raise Exception(
+                'Depictor API responded with invalid JSON (response code: ' +
+                str(rawResponse.status_code) + '). Beginning of the response: ' + rawResponse.text[:200]
+            ) from e
+
+        # Depictor reports errors in the response body with HTTP status 200
+        if isinstance(response, dict) and 'error' in response:
+            if 'not authorized' in str(response['error']).lower():
+                raise DepictorAuthError(
+                    f'Depictor rejected the session ({response["error"]}). ' +
+                    'Log in to Depictor again and provide the new PHPSESSID.'
+                )
+            raise Exception(f'Depictor API error: {response["error"]}')
+
+        # PHP encodes an empty dictionary as []
+        if response == []:
+            return {}
+        if not isinstance(response, dict):
+            raise Exception(f'Unexpected response from Depictor API: {rawResponse.text[:200]}')
+        return response
 
 
     def getUndoneCategories(self, categories: list[CategoryDescriptor]) -> list[CategoryDescriptor]:
@@ -25,13 +56,7 @@ class Depictor:
             },
             timeout=60,
         )
-        try:
-            doneDictionary = response.json()
-        except Exception as e:
-            raise Exception(
-                'Depictor API responded with invalid JSON (response code: ' +
-                str(response.status_code) + '). Beginning of the response: ' + response.text[:200]
-            ) from e
+        doneDictionary = self._parseResponse(response)
 
         return [
             cat for cat in categories
@@ -54,13 +79,7 @@ class Depictor:
             },
             timeout=60,
         )
-        try:
-            doneMids = response.json()
-        except Exception as e:
-            raise Exception(
-                'Depictor API responded with invalid JSON (response code: ' +
-                str(response.status_code) + '). Beginning of the response: ' + response.text[:200]
-            ) from e
+        doneMids = self._parseResponse(response)
 
         return [
             file for file in files
@@ -89,13 +108,7 @@ class Depictor:
             },
             timeout=60,
         )
-        try:
-            response = rawResponse.json()
-        except Exception as e:
-            raise Exception(
-                'Depictor API responded with invalid JSON (response code: ' +
-                str(rawResponse.status_code) + '). Beginning of the response: ' + rawResponse.text[:200]
-            ) from e
+        response = self._parseResponse(rawResponse)
         
         success = rawResponse.status_code == 200 and response.get('ok') == 'Added'
         if not success:
@@ -119,13 +132,7 @@ class Depictor:
             },
             timeout=60,
         )
-        try:
-            response = rawResponse.json()
-        except Exception as e:
-            raise Exception(
-                'Depictor API responded with invalid JSON (response code: ' +
-                str(rawResponse.status_code) + '). Beginning of the response: ' + rawResponse.text[:200]
-            ) from e
+        response = self._parseResponse(rawResponse)
         
         success = rawResponse.status_code == 200 and response.get('ok') == 'Added'
         if not success:

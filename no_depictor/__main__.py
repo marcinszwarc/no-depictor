@@ -8,7 +8,7 @@ from urllib.parse import quote, unquote
 from requests import Session
 import sys
 
-from .clients import CommonsAPI, Depictor, PetScan, WikidataAPI
+from .clients import CommonsAPI, Depictor, DepictorAuthError, PetScan, WikidataAPI
 from .config import getConfig
 from .data._category_descriptor import CategoryDescriptor
 from .interrupt_handler import interruptible, InterruptHandler
@@ -71,71 +71,79 @@ def main():
     if interval is None or interval < 0:
         interval = 0 if dryRun else 0.5
 
-    with console.status('Initializing') as status, InterruptHandler() as ih:
-        for rootCategory in interruptible(rootCategories, ih):
-            if '|' in rootCategory:
-                rootCategory, depth = rootCategory.split('|', 1)
-                rootCategory = unquote(rootCategory.strip())
-                console.rule(catlink(rootCategory))
-                depth = int(depth.strip())
-                status.update(status=f'Fetching subcategories for {catlink(rootCategory)} with depth {depth}')
-                logToFile(logFile, 'INFO', f'----------------------------------------------------------------------------')
-                logToFile(logFile, 'INFO', f'Fetching subcategories for {catlink(rootCategory, False)} with depth {depth}')
-                
-                try:
-                    categories = petscan.getSubcategories(rootCategory, depth)
-                except Exception as e:
-                    console.print(f'[red]Failed to fetch subcategories for {catlink(rootCategory)}:[/red] {escape(str(e))}')
-                    logToFile(logFile, 'ERROR', f'Failed to fetch subcategories for {catlink(rootCategory, False)}: {str(e)}')
+    try:
+        with console.status('Initializing') as status, InterruptHandler() as ih:
+            for rootCategory in interruptible(rootCategories, ih):
+                if '|' in rootCategory:
+                    rootCategory, depth = rootCategory.split('|', 1)
+                    rootCategory = unquote(rootCategory.strip())
+                    console.rule(catlink(rootCategory))
+                    depth = int(depth.strip())
+                    status.update(status=f'Fetching subcategories for {catlink(rootCategory)} with depth {depth}')
+                    logToFile(logFile, 'INFO', f'----------------------------------------------------------------------------')
+                    logToFile(logFile, 'INFO', f'Fetching subcategories for {catlink(rootCategory, False)} with depth {depth}')
+
+                    try:
+                        categories = petscan.getSubcategories(rootCategory, depth)
+                    except Exception as e:
+                        console.print(f'[red]Failed to fetch subcategories for {catlink(rootCategory)}:[/red] {escape(str(e))}')
+                        logToFile(logFile, 'ERROR', f'Failed to fetch subcategories for {catlink(rootCategory, False)}: {str(e)}')
+                        continue
+                else:
+                    rootCategory = unquote(rootCategory.strip())
+                    console.rule(catlink(rootCategory))
+                    status.update(status=f'Getting QID for {catlink(rootCategory)}')
+                    logToFile(logFile, 'INFO', f'----------------------------------------------------------------------------')
+                    logToFile(logFile, 'INFO', f'Getting QID for {catlink(rootCategory, False)}')
+                    try:
+                        categories = [wikidata.getItemForCommonsCategory(rootCategory)]
+                    except Exception as e:
+                        console.print(f'[red]Failed to get QID for {catlink(rootCategory)}:[/red] {escape(str(e))}')
+                        logToFile(logFile, 'ERROR', f'Failed to get QID for {catlink(rootCategory, False)}: {str(e)}')
+                        continue
+
+                if not categories:
+                    console.print(f'No subcategories of {catlink(rootCategory)} found.')
+                    logToFile(logFile, 'WARN', 'No categories to process.')
                     continue
-            else:
-                rootCategory = unquote(rootCategory.strip())
-                console.rule(catlink(rootCategory))
-                status.update(status=f'Getting QID for {catlink(rootCategory)}')
-                logToFile(logFile, 'INFO', f'----------------------------------------------------------------------------')
-                logToFile(logFile, 'INFO', f'Getting QID for {catlink(rootCategory, False)}')
+
+                console.print(f'Found {len(categories)} categories in total.')
+                status.update(status=f'Finding categories already done in Depictor')
+
                 try:
-                    categories = [wikidata.getItemForCommonsCategory(rootCategory)]
+                    undoneCategories = depictor.getUndoneCategories(categories)
+                except DepictorAuthError:
+                    raise
                 except Exception as e:
-                    console.print(f'[red]Failed to get QID for {catlink(rootCategory)}:[/red] {escape(str(e))}')
-                    logToFile(logFile, 'ERROR', f'Failed to get QID for {catlink(rootCategory, False)}: {str(e)}')
+                    console.print(f'[red]Failed to fetch check which categories of {catlink(rootCategory)} were done:[/red] {escape(str(e))}')
+                    logToFile(logFile, 'ERROR', f'Failed to check which categories of were done in Depictor: {str(e)}')
                     continue
 
-            if not categories:
-                console.print(f'No subcategories of {catlink(rootCategory)} found.')
-                logToFile(logFile, 'WARN', 'No categories to process.')
-                continue
+                if not undoneCategories:
+                    console.print(f'All categories of {catlink(rootCategory)} have already been done in Depictor.')
+                    logToFile(logFile, 'INFO', 'All categories have already been done in Depictor.')
+                    continue
 
-            console.print(f'Found {len(categories)} categories in total.')
-            status.update(status=f'Finding categories already done in Depictor')
+                console.print(f'Found {len(undoneCategories)} categories not done in Depictor.')
+                logToFile(logFile, 'INFO', f'Found {len(undoneCategories)} categories not done in Depictor.')
+                doWorkForUndoneCategories(
+                    undoneCategories,
+                    commons,
+                    depictor,
+                    wikidata,
+                    status,
+                    console,
+                    ih,
+                    logFile,
+                    dryRun,
+                    interval
+                )
+    except DepictorAuthError as e:
+        console.print(f'[bold red]Run aborted, the results are incomplete: {escape(str(e))}')
+        logToFile(logFile, 'ERROR', f'Run aborted, the results are incomplete: {str(e)}')
+        logFile.close()
+        sys.exit(1)
 
-            try:
-                undoneCategories = depictor.getUndoneCategories(categories)
-            except Exception as e:
-                console.print(f'[red]Failed to fetch check which categories of {catlink(rootCategory)} were done:[/red] {escape(str(e))}')
-                logToFile(logFile, 'ERROR', f'Failed to check which categories of were done in Depictor: {str(e)}')
-                continue
-
-            if not undoneCategories:
-                console.print(f'All categories of {catlink(rootCategory)} have already been done in Depictor.')
-                logToFile(logFile, 'INFO', 'All categories have already been done in Depictor.')
-                continue
-
-            console.print(f'Found {len(undoneCategories)} categories not done in Depictor.')
-            logToFile(logFile, 'INFO', f'Found {len(undoneCategories)} categories not done in Depictor.')
-            doWorkForUndoneCategories(
-                undoneCategories,
-                commons,
-                depictor,
-                wikidata,
-                status,
-                console,
-                ih,
-                logFile,
-                dryRun,
-                interval
-            )
-    
     logToFile(logFile, 'INFO', 'Finished execution.')
     logFile.close()
 
@@ -184,7 +192,9 @@ def doWorkForUndoneCategories(
         status.update(status=f'Searching for files not depicting subject {qId} in {catlink(catName)}')
         try:
             files = list(commons.getFilesNotDepictingSubject(catName, qId))
-            undoneFiles = depictor.getUndoneFiles(files, category)
+            undoneFiles = depictor.getUndoneFiles(files, category) if files else []
+        except DepictorAuthError:
+            raise
         except Exception as e:
             console.print(f'[red]Failed to fetch files for {catlink(catName)}:[/red] {escape(str(e))}')
             logToFile(logFile, 'ERROR', f'Failed to fetch files for {catlink(catName, False)}: {str(e)}')
@@ -195,13 +205,17 @@ def doWorkForUndoneCategories(
             logToFile(logFile, 'WARN', f'No files to process in {catlink(catName, False)}.')
             continue
 
+        failedFiles = 0
         i = -1 # To be able to print the "Interrupted" message even before first item
         for i, (mId, fileName) in interruptible(enumerate(undoneFiles), ih):
             status.update(status=f'Processing {catlink(catName)} ({i+1}/{len(undoneFiles)}): {pagelink(fileName)} ({mId})')
             try:
                 if not dryRun:
                     depictor.markFileAsNotDepictingSubject(mId, category)
+            except DepictorAuthError:
+                raise
             except Exception as e:
+                failedFiles += 1
                 console.print(f'[red]Failed to mark {pagelink(fileName)} ({mId}) as not depicting {qId}:[/red] {escape(str(e))}')
                 logToFile(logFile, 'ERROR', f'Failed to mark {pagelink(fileName, False)} ({mId}) as not depicting {qId}: {str(e)}')
             
@@ -214,12 +228,19 @@ def doWorkForUndoneCategories(
         if i+1 < len(undoneFiles):
             console.print(f'[yellow]Interrupted processing {catlink(catName)} after {i+1}/{len(undoneFiles)} files.')
             logToFile(logFile, 'WARN', f'Interrupted processing {catlink(catName, False)} after {i+1}/{len(undoneFiles)} files.')
+        elif dryRun:
+            console.print(f'Would process {catlink(catName)} with {len(undoneFiles)} files.')
+            logToFile(logFile, 'INFO', f'Would process category {catlink(catName, False)} ({qId}) with {len(undoneFiles)} files.')
+        elif failedFiles > 0:
+            console.print(f'[yellow]Not marking {catlink(catName)} as done: {failedFiles}/{len(undoneFiles)} files failed.')
+            logToFile(logFile, 'WARN', f'Not marking category {catlink(catName, False)} ({qId}) as done: {failedFiles}/{len(undoneFiles)} files failed.')
         else:
             status.update(status=f'Marking category {catlink(catName)} as done')
             try:
-                if not dryRun:
-                    depictor.markCategoryAsDone(qId)
+                depictor.markCategoryAsDone(qId)
                 logToFile(logFile, 'INFO', f'Successfully processed category {catlink(catName, False)} ({qId}) with {len(undoneFiles)} files.')
+            except DepictorAuthError:
+                raise
             except Exception as e:
                 console.print(f'[red]Failed to mark category {catlink(catName)} as done:[/red] {escape(str(e))}')
                 logToFile(logFile, 'ERROR', f'Failed to mark category {catlink(catName, False)} as done: {str(e)}')
