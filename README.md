@@ -18,3 +18,13 @@ Once ready, start the tool by double-clicking the `start.bat` file. At the begin
 These information will be stored in a file, so that the next time you're running the script, you'll be able to reuse them by leaving specific inputs empty and clicking Enter.
 
 After typing the session identifier, the script will start working. The progress will be displayed on the screen and you can terminate it anytime using Ctrl+C.
+
+## Dry run
+
+To check which categories would be processed, without saving anything in Depictor, run this in a terminal:
+
+```
+.\start.bat --dry-run --logfile dry_run.log
+```
+
+You still need a valid PHPSESSID. Each category in which files would be marked gets a `Would process category` line in the log file. New entries are appended to an existing log file.
